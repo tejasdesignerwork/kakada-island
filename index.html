@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Kakada Island</title>
+<meta name="claude:search" content="Kakada Island is a cozy multiplayer 3D crab game for three friends. It opens on a painted island cove with a turquoise lagoon and waterfall; each friend's crab scuttles out of her own fantasy house on an underwater seabed of corals and seagrass, swims up to the island, and walks the beach together. Crabs chat in speech bubbles, send walkie-talkie messages read out in squeaky crab voices, and find each other on a corner map. Plays in landscape on phones, like a tiny shared Animal Crossing island.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600&display=swap" rel="stylesheet">
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+<style>
+@font-face{font-family:"First Order";src:url(assets/firstorder.ttf) format("truetype");font-display:swap}
+@font-face{font-family:"Tencele";src:url(assets/tencele.ttf) format("truetype");font-display:swap}
+:root{color-scheme:light;--card:rgba(255,253,246,.9);--ink:#183238;--sea:#1fb7b0;--deep:#0d6f86;--title:"First Order","Fredoka",serif;--ui:"Tencele","Fredoka",sans-serif;--read:"Fredoka","Trebuchet MS",system-ui,sans-serif}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;background:#bfe6f3;color:var(--ink);font:17px/1.35 var(--ui);overscroll-behavior:none}
+body{user-select:none;-webkit-user-select:none;touch-action:none}
+button{font:15px/1 var(--title);color:inherit;border:0;cursor:pointer}
+button:focus-visible{outline:3px solid #fff;outline-offset:2px}
+.hide{display:none!important}
+#game{position:fixed;inset:0;width:100vw;height:100vh;display:block;touch-action:none}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<style>
+#load{position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:linear-gradient(170deg,#c6ecf5,#7fd6d0 55%,#1fb7b0);color:#fff;transition:opacity .6s}
+#load h1{margin:0;font:clamp(40px,9vh,80px)/1 var(--title);text-shadow:0 4px 0 rgba(13,111,134,.45)}
+#bar{width:min(320px,60vw);height:12px;border-radius:8px;background:rgba(255,255,255,.35);overflow:hidden}
+#bar i{display:block;height:100%;width:0;background:#fff;border-radius:8px;transition:width .2s}
+#load p{margin:0;font-size:18px}
+#dive{position:fixed;inset:0;z-index:40;pointer-events:none;opacity:0;transition:opacity .45s;background:radial-gradient(ellipse at 50% 20%,#6fd8d8,#1a7489 60%,#0c4255)}
+#dive.on{opacity:1}
+#dive i{position:absolute;bottom:-40px;border-radius:50%;border:2px solid rgba(255,255,255,.7);background:rgba(255,255,255,.15);animation:rise 1.4s linear infinite}
+@keyframes rise{to{transform:translateY(-120vh)}}
+#rotate{display:none;position:fixed;inset:0;z-index:90;background:linear-gradient(170deg,#7fd6d0,#0d6f86);color:#fff;flex-direction:column;align-items:center;justify-content:center;text-align:center;font-size:24px;gap:18px}
+#rotate small{font-size:16px;opacity:.9}
+#rotate .ph{width:60px;height:104px;border:5px solid #fff;border-radius:14px;animation:tilt 2.2s ease-in-out infinite}
+@keyframes tilt{0%,30%{transform:rotate(0)}60%,100%{transform:rotate(-90deg)}}
+@media (orientation:portrait) and (pointer:coarse){#rotate{display:flex}}
+</style>
+<div id="dive"><i style="left:12%;width:18px;height:18px;animation-delay:.1s"></i><i style="left:28%;width:10px;height:10px;animation-delay:.4s"></i><i style="left:45%;width:24px;height:24px"></i><i style="left:58%;width:12px;height:12px;animation-delay:.3s"></i><i style="left:71%;width:20px;height:20px;animation-delay:.6s"></i><i style="left:86%;width:9px;height:9px;animation-delay:.2s"></i></div>
+<div id="load"><h1>Kakada Island</h1><div id="bar"><i></i></div><p id="loadTxt">Washing up on the island…</p></div>
+<div id="rotate"><div class="ph"></div><div>Turn your phone sideways<br><small>Kakada Island plays in landscape</small></div></div>
+
+<style>
+#tags{position:fixed;inset:0;pointer-events:none;z-index:5;overflow:hidden}
+.tag{position:absolute;left:0;top:0;display:flex;flex-direction:column;align-items:center;will-change:transform}
+.tag .nm{background:var(--card);border-radius:12px;padding:1px 10px 3px;font:15px var(--title);border-bottom:3px solid;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,.12)}
+.tag .nm small{font:12px var(--ui);opacity:.7;margin-left:5px}
+.tag.pick{pointer-events:auto;cursor:pointer}
+.tag.pick .nm{font-size:19px;padding:5px 16px 7px;border-radius:16px;border-bottom-width:4px}
+.tag.taken{pointer-events:none;opacity:.65}
+.bubble{background:#fff;border-radius:16px;padding:6px 12px;font:15px/1.3 var(--read);max-width:230px;margin-bottom:9px;box-shadow:0 4px 0 rgba(0,0,0,.1);position:relative;text-align:center;overflow-wrap:anywhere;animation:pop .25s ease-out}
+.bubble.radio{background:#fff4c2}
+.bubble.radio::before{content:"📻 ";}
+.bubble::after{content:"";position:absolute;left:50%;bottom:-8px;margin-left:-8px;border:8px solid transparent;border-top-color:inherit;border-top-color:#fff;border-bottom:0}
+.bubble.radio::after{border-top-color:#fff4c2}
+@keyframes pop{from{transform:scale(.4);opacity:0}}
+</style>
+<div id="tags"></div>
+
+<style>
+#landing{position:fixed;inset:0;z-index:20;pointer-events:none;display:flex;flex-direction:column;justify-content:space-between;padding:max(14px,env(safe-area-inset-top)) max(18px,env(safe-area-inset-right)) max(14px,env(safe-area-inset-bottom)) max(18px,env(safe-area-inset-left))}
+#landing h1{margin:0;font:clamp(40px,9vh,76px)/1 var(--title);color:#fff;text-shadow:0 3px 0 rgba(13,111,134,.55),0 8px 24px rgba(0,0,0,.2)}
+#landing .sub{color:#fff;font-size:clamp(16px,2.8vh,21px);text-shadow:0 1px 6px rgba(0,0,0,.35);margin-top:4px}
+#landing .hint{display:inline-block;margin-top:10px;background:var(--card);padding:5px 16px 7px;border-radius:14px;font-size:21px}
+#landing .top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+#landing .foot{display:flex;flex-direction:column;align-items:center;gap:6px}
+#landing .note{color:#fff;font-size:15px;text-shadow:0 1px 4px rgba(0,0,0,.4);text-align:center}
+#reset{pointer-events:auto;background:none;color:#fff;text-decoration:underline;font-size:14px;padding:4px}
+claude-share{pointer-events:auto;--claude-background:var(--card);--claude-color:var(--ink);--claude-radius:16px}
+</style>
+<div id="landing" class="hide">
+  <div class="top"><div><h1>Kakada Island</h1><div class="sub">a little island for three crabs</div><div class="hint" id="hint">Tap your crab to dive in</div></div></div>
+  <div class="foot"><div class="note" id="landNote"></div><button id="reset" class="hide">Reset crab claims</button></div>
+</div>
+
+<style>
+#hud{position:fixed;inset:0;z-index:10;pointer-events:none}
+#hud>*{pointer-events:auto}
+.tl{position:absolute;top:max(8px,env(safe-area-inset-top));left:max(10px,env(safe-area-inset-left));display:flex;flex-direction:column;gap:6px;align-items:flex-start}
+.chip{display:flex;align-items:center;gap:8px;background:var(--card);border-radius:16px;padding:4px 12px 5px 8px;box-shadow:0 3px 0 rgba(0,0,0,.08)}
+.chip i{width:13px;height:13px;border-radius:50%}
+.chip b{font:16px var(--title);font-weight:400}
+#inv{font:13px var(--read);opacity:.85}
+#mapBox{background:var(--card);border-radius:16px;padding:5px;box-shadow:0 3px 0 rgba(0,0,0,.08);cursor:pointer}
+#map{display:block;width:130px;height:130px;border-radius:12px}
+#mapBox.big #map{width:min(300px,60vh);height:min(300px,60vh)}
+#mapNote{font:12px var(--read);padding:3px 4px 0;max-width:130px}
+#mapBox.big #mapNote{max-width:300px}
+#who{position:absolute;top:max(12px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);display:flex;gap:6px;pointer-events:none}
+#who span{background:var(--card);border-radius:12px;padding:2px 10px 4px;font-size:15px;border-left:6px solid}
+.tr{position:absolute;top:max(8px,env(safe-area-inset-top));right:max(10px,env(safe-area-inset-right));display:flex;gap:7px}
+.rb{min-width:46px;height:44px;padding:0 12px;border-radius:22px;background:var(--card);font-size:14px;box-shadow:0 3px 0 rgba(0,0,0,.1)}
+.rb.on{background:#ff6b8a;color:#fff}
+.rb:active,.act:active{transform:translateY(2px);box-shadow:none}
+#acts{position:absolute;right:max(12px,env(safe-area-inset-right));bottom:max(12px,env(safe-area-inset-bottom));display:grid;grid-template-columns:auto auto;gap:9px;align-items:end;justify-items:center}
+.act{width:62px;height:62px;border-radius:50%;background:var(--card);font-size:14px;box-shadow:0 4px 0 rgba(0,0,0,.12);display:flex;align-items:center;justify-content:center;text-align:center;line-height:1}
+.act.big{width:84px;height:84px;font-size:19px;background:#ffd25a;grid-row:span 2}
+#bSwim{background:#bff3ff;touch-action:none}
+.act.held{background:#5fd6e0;color:#fff;transform:translateY(2px)}
+#ctx{grid-column:1/span 2;width:auto;height:46px;border-radius:23px;padding:0 18px;background:#1fb7b0;color:#fff;font-size:15px}
+#joy{position:absolute;width:128px;height:128px;margin:-64px 0 0 -64px;border-radius:50%;background:rgba(255,255,255,.22);border:3px solid rgba(255,255,255,.65);pointer-events:none}
+#knob{position:absolute;left:50%;top:50%;width:54px;height:54px;margin:-27px;border-radius:50%;background:rgba(255,255,255,.9)}
+#chatBar{position:absolute;left:50%;top:max(58px,calc(env(safe-area-inset-top) + 48px));transform:translateX(-50%);display:flex;gap:6px;background:var(--card);padding:6px;border-radius:18px;width:min(540px,62vw)}
+#chatBar.radio{background:#fff4c2}
+#chatIn{flex:1;border:0;outline:0;font:16px var(--read);padding:8px 12px;border-radius:12px;background:#fff}
+#chatGo{background:var(--sea);color:#fff;padding:0 16px;border-radius:12px}
+#talkPrev{position:absolute;left:50%;top:max(58px,calc(env(safe-area-inset-top) + 48px));transform:translateX(-50%);background:#fff4c2;border-radius:16px;padding:8px 16px;font:16px var(--read);max-width:60vw}
+#log{position:absolute;left:max(150px,calc(env(safe-area-inset-left) + 150px));top:max(56px,calc(env(safe-area-inset-top) + 46px));width:min(320px,40vw);max-height:44vh;overflow:auto;background:var(--card);border-radius:16px;padding:8px 12px;font:14px var(--read)}
+#log div{margin:3px 0;overflow-wrap:anywhere}
+#toast{position:absolute;left:50%;top:26%;transform:translate(-50%,0) scale(.85);background:var(--card);border-radius:20px;padding:10px 22px 12px;font-size:24px;text-align:center;opacity:0;transition:.25s;pointer-events:none!important;max-width:80vw}
+#toast.on{opacity:1;transform:translate(-50%,0) scale(1)}
+#toast big{display:block;font-size:38px}
+#toast small{display:block;font:13px var(--read);opacity:.8}
+@media (max-width:900px){#who{display:none}}
+@media (max-height:430px){.act{width:54px;height:54px}.act.big{width:72px;height:72px}.rb{height:38px;min-width:40px}#map{width:108px;height:108px}#mapNote{max-width:108px}}
+</style>
+<div id="hud" class="hide">
+  <div class="tl">
+    <div class="chip"><i id="meDot"></i><div><b id="meName"></b><div id="inv"></div></div></div>
+    <div id="mapBox" title="Map — tap to enlarge"><canvas id="map" width="300" height="300"></canvas><div id="mapNote"></div></div>
+  </div>
+  <div id="who"></div>
+  <div class="tr">
+    <button class="rb" id="bTalk" aria-label="Walkie-talkie">Talk</button>
+    <button class="rb" id="bChat" aria-label="Chat">Chat</button>
+    <button class="rb" id="bLog" aria-label="Chat history">Log</button>
+    <button class="rb" id="bFull" aria-label="Fullscreen">⛶</button>
+    <button class="rb" id="bExit" aria-label="Back to the start">Exit</button>
+  </div>
+  <div id="joy" class="hide"><div id="knob"></div></div>
+  <div id="acts">
+    <button class="act hide" id="ctx"></button>
+    <button class="act" id="bWave">Wave</button>
+    <button class="act big" id="bDig">Dig</button>
+    <button class="act" id="bSwim">Swim</button>
+  </div>
+  <div id="chatBar" class="hide"><input id="chatIn" maxlength="140" placeholder="Say something…" autocomplete="off" enterkeyhint="send"><button id="chatGo">Send</button></div>
+  <div id="talkPrev" class="hide"></div>
+  <div id="log" class="hide"></div>
+    <div id="toast"></div>
+</div>
+
+<script type="module" src="platform.js"></script>
+<script type="module" src="game.js"></script>
+</body>
+</html>
