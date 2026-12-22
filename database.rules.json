@@ -1,8 +1,26 @@
 {
   "rules": {
     ".read": "auth != null",
-    "presence": { "$peer": { ".write": "auth != null" } },
-    "chat": { "$msg": { ".write": "auth != null && !data.exists()", ".validate": "newData.child('text').isString() && newData.child('text').val().length <= 140" } },
-    "inv": { "$crab": { ".write": "auth != null" } }
+    "presence": {
+      "$peer": {
+        ".write": "auth != null"
+      }
+    },
+    "chat": {
+      "$msg": {
+        ".write": "auth != null && !data.exists()",
+        ".validate": "newData.child('text').isString() && newData.child('text').val().length <= 140"
+      }
+    },
+    "inv": {
+      "$crab": {
+        ".write": "auth != null"
+      }
+    },
+    "claims": {
+      "$crab": {
+        ".write": "auth != null"
+      }
+    }
   }
 }

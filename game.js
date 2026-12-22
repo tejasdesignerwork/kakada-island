@@ -291,7 +291,7 @@ function applyPeer(p) {
   const pr = p.presence || {};
   const cid = typeof pr.c === "string" && byId(pr.c) ? pr.c : null;
   let R = remotes.get(p.peer);
-  if (!cid || !sea) { if (R) dropRemote(p.peer); return; }
+  if (!cid || !sea || (me && cid === me.id)) { if (R) dropRemote(p.peer); return; }
   if (R && R.cid !== cid) { dropRemote(p.peer); R = null; }
   const w = pr.w === "land" ? "land" : "sea";
   const x = +pr.x || 0, z = +pr.z || 0, gy = groundIn(w, x, z) ?? 0, y = Number.isFinite(+pr.y) ? +pr.y : gy, ry = +pr.ry || 0;
@@ -335,7 +335,7 @@ function renderClaims() {
   if (me) return;
   for (const d of CRABS) { const st = claimState(d.id), T = tagEls.get("land:" + d.id); if (!T) continue; tagFor("land:" + d.id, d.id, st === "mine" ? "you" : st === "taken" ? "taken" : ""); T.el.classList.toggle("taken", st === "taken"); }
   const mine = CRABS.find((d) => claimState(d.id) === "mine");
-  if (HOSTED) { $("landNote").textContent = "Your crab is remembered on this phone after your first pick."; return; }
+  if (HOSTED) { $("landNote").textContent = mine ? `Welcome back, ${mine.name}!` : "Pick your crab — it becomes yours for good."; return; }
   $("landNote").textContent = net.owner ? "You own this island, so you can play any crab without claiming it." : mine ? `Welcome back, ${mine.name}!` : net.db ? "Your first pick becomes your crab for good." : "";
 }
 function showLanding() {
@@ -355,7 +355,7 @@ async function pick(id) {
   const st = claimState(id);
   if (st === "taken") { toast("That crab belongs to someone else 🦀"); return; }
   goFull(); audio();
-  if (st === "free" && net.db && net.uid && !net.owner) {
+  if (st === "free" && net.db && net.uid && !net.owner && !HOSTED) {
     try { const ref = net.db.doc("claims/" + id), snap = await ref.get(); if (snap.exists && snap.data().uid && snap.data().uid !== net.uid) { toast("Someone just claimed that crab!"); return; } if (!snap.exists) await ref.set({ uid: net.uid, t: Date.now() }); } catch {}
   }
   remember(id);
@@ -370,6 +370,13 @@ const linkCrab = byId((location.hash || "").slice(1).toLowerCase()) ? (location.
 const remembered = () => { try { const v = localStorage.getItem("kakada_crab"); return byId(v) ? v : null; } catch { return null; } };
 function remember(id) { try { localStorage.setItem("kakada_crab", id); } catch {} }
 let autoDone = false, autoTimer = 0;
+function ensureClaim(id, tries = 0) {
+  if (!net.db || !net.uid || !net.claimsReady) { if (tries < 20) setTimeout(() => ensureClaim(id, tries + 1), 500); return; }
+  const c = net.claims[id];
+  if (c && c.uid && c.uid !== net.uid && linkCrab !== id) return;   // someone else's (only her link can re-bind it)
+  if (!c || c.uid !== net.uid) net.db.doc("claims/" + id).set({ uid: net.uid, t: Date.now() }).catch(() => {});
+  for (const d of CRABS) if (d.id !== id && net.claims[d.id]?.uid === net.uid) net.db.doc("claims/" + d.id).delete().catch(() => {});
+}
 function autoGo(id, claim) {
   autoDone = true;
   $("hint").textContent = `Welcome back, ${byId(id).name}! Diving in…`;
@@ -377,7 +384,14 @@ function autoGo(id, claim) {
 }
 function tryAuto() {
   if (autoDone || me || busy || !landReady) return;
-  if (HOSTED) { const id = linkCrab || remembered(); if (id) autoGo(id, false); return; }
+  if (HOSTED) {
+    if (linkCrab) return autoGo(linkCrab, false);                    // her personal link always works
+    if (!net.claimsReady || !net.uid) return;
+    const mine = CRABS.find((d) => net.claims[d.id]?.uid === net.uid);
+    if (mine) return autoGo(mine.id, false);                          // already hers → straight in
+    const r = remembered(); if (r && claimState(r) !== "taken") return autoGo(r, false);
+    return;
+  }
   if (net.owner) { if (linkCrab) autoGo(linkCrab, false); return; }       // you: links let you test any crab
   if (net.db && net.uid && net.claimsReady) {
     const mine = CRABS.find((d) => net.claims[d.id]?.uid === net.uid);
@@ -410,6 +424,7 @@ function start(id) {
   inv = {}; renderInv();
   net.db?.doc("inv/" + id).get().then((s) => { if (s.exists) { inv = { ...s.data() }; renderInv(); } }).catch(() => {});
   sendPresence(true); renderWho();
+  if (HOSTED) ensureClaim(id);
   for (const [, R] of remotes) R.crab.root.visible = true;
   setTimeout(() => toast(`Welcome home, ${esc(byId(id).name)}!<small>${mobile ? "Left thumb to walk · hold Swim to float · drag to look" : "WASD to walk · hold Space to swim · drag to look"}</small>`, 3800), 1600);
   void H;
@@ -829,7 +844,7 @@ function loop() {
     camera.position.set(0, 10, 30); camera.lookAt(0, 0, 0); renderer.compile(sea.scene, camera);
     buildMaps();
     loop();
-    showLanding(); landReady = true;
+    showLanding(); landReady = true; tryAuto();
     setTimeout(autoFallback, 7000);
     $("load").style.opacity = 0; setTimeout(() => $("load").classList.add("hide"), 650);
     connect();

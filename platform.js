@@ -16,19 +16,21 @@ if (!ON_CLAUDE) {
   const querySnap = (docs) => ({ docs, size: docs.length, empty: !docs.length, docChanges: () => [], metadata: { fromCache: false, hasPendingWrites: false } });
 
   // ───────── backend: Firebase Realtime Database ─────────
-  let fb = null;
-  async function firebase() {
-    if (fb) return fb;
+  let fbP = null;
+  function firebase() {
+    if (fbP) return fbP;
     const V = "10.12.2";
-    const [app, auth, db] = await Promise.all([
+    fbP = Promise.all([
       import(`https://www.gstatic.com/firebasejs/${V}/firebase-app.js`),
       import(`https://www.gstatic.com/firebasejs/${V}/firebase-auth.js`),
       import(`https://www.gstatic.com/firebasejs/${V}/firebase-database.js`),
-    ]);
-    const a = app.initializeApp(FIREBASE_CONFIG);
-    await auth.signInAnonymously(auth.getAuth(a));
-    fb = { D: db, db: db.getDatabase(a) };
-    return fb;
+    ]).then(async ([app, auth, db]) => {
+      const a = app.initializeApp(FIREBASE_CONFIG);
+      await auth.signInAnonymously(auth.getAuth(a));
+      return { D: db, db: db.getDatabase(a) };
+    });
+    fbP.catch((e) => { console.warn("Firebase:", e); fbP = null; });
+    return fbP;
   }
 
   // ───────── room (live presence) ─────────
@@ -41,18 +43,43 @@ if (!ON_CLAUDE) {
     const asPeer = (id, presence) => ({ peer: id, by: null, isMe: false, sameTab: false, kind: "viewer", guest: false, presence: presence || {}, updatedAt: Date.now() });
     let send = () => {};
     if (FIREBASE_CONFIG) {
-      firebase().then(({ D, db }) => {
-        const me = D.ref(db, "presence/" + PEER);
-        D.onDisconnect(me).remove();
-        send = () => D.set(me, JSON.parse(JSON.stringify(mine))).catch(() => {});
-        send();
-        D.onValue(D.ref(db, "presence"), (s) => {
-          const v = s.val() || {}, next = new Map(), joined = [], left = [];
-          for (const id in v) if (id !== PEER) { const p = asPeer(id, v[id]); next.set(id, p); if (!peers.has(id)) joined.push(p); }
-          for (const [id, p] of peers) if (!next.has(id)) left.push(p);
-          peers = next; deliver(joined, left);
-        });
+      // One slot per crab (presence/<crab>), so reloads overwrite instead of leaving ghosts.
+      const CRAB_IDS = ["krithya", "mahek", "ritika"], STALE = 15000;
+      let fbx = null, slot = null, offset = 0, raw = {};
+      const myCrab = () => (typeof mine.c === "string" && CRAB_IDS.includes(mine.c) ? mine.c : null);
+      const recompute = () => {
+        const now = Date.now() + offset, next = new Map(), joined = [], left = [];
+        for (const id of CRAB_IDS) {
+          const v = raw[id];
+          if (!v || v.c !== id || id === myCrab() || !(now - (+v.t || 0) < STALE)) continue;
+          const p = asPeer(id, v); next.set(id, p); if (!peers.has(id)) joined.push(p);
+        }
+        for (const [id, p] of peers) if (!next.has(id)) left.push(p);
+        peers = next; deliver(joined, left);
+      };
+      const write = () => {
+        if (!fbx) return;
+        const { D, db } = fbx, c = myCrab();
+        if (slot && slot !== c) { const old = D.ref(db, "presence/" + slot); D.onDisconnect(old).cancel().catch(() => {}); D.remove(old).catch(() => {}); slot = null; }
+        if (!c) return;
+        const ref = D.ref(db, "presence/" + c);
+        if (slot !== c) { D.onDisconnect(ref).remove().catch(() => {}); slot = c; }
+        D.set(ref, { ...JSON.parse(JSON.stringify(mine)), t: D.serverTimestamp() }).catch(() => {});
+      };
+      let lastSend = 0, pending = 0;
+      send = () => { const now = Date.now(); if (now - lastSend > 90) { lastSend = now; write(); } else if (!pending) pending = setTimeout(() => { pending = 0; lastSend = Date.now(); write(); }, 100); };
+      firebase().then((x) => {
+        fbx = x; const { D, db } = x;
+        D.onValue(D.ref(db, ".info/serverTimeOffset"), (s) => { offset = +s.val() || 0; });
+        D.onValue(D.ref(db, ".info/connected"), (s) => { if (s.val() === true) { slot = null; write(); } });
+        D.onValue(D.ref(db, "presence"), (s) => { raw = s.val() || {}; recompute(); });
+        // tidy up old-style random-key entries left by earlier versions
+        D.get(D.ref(db, "presence")).then((s) => { const v = s.val() || {}; for (const k in v) if (!CRAB_IDS.includes(k)) D.remove(D.ref(db, "presence/" + k)).catch(() => {}); }).catch(() => {});
+        write();
       }).catch((e) => console.warn("Firebase:", e));
+      setInterval(() => { write(); recompute(); }, 2000);
+      addEventListener("pagehide", () => { if (fbx && slot) D_remove(); });
+      const D_remove = () => { try { fbx.D.remove(fbx.D.ref(fbx.db, "presence/" + slot)); } catch {} };
     } else {
       const bc = new BroadcastChannel("kakada-demo"), seen = new Map();
       bc.onmessage = (e) => { const m = e.data; if (!m || m.peer === PEER) return; if (m.bye) { const p = peers.get(m.peer); if (p) { peers.delete(m.peer); deliver([], [p]); } return; } const isNew = !peers.has(m.peer); const p = asPeer(m.peer, m.presence); peers.set(m.peer, p); seen.set(m.peer, Date.now()); deliver(isNew ? [p] : [], []); };
@@ -96,9 +123,25 @@ if (!ON_CLAUDE) {
       delete() { return Promise.resolve(); },
       onSnapshot(f) { this.get().then(f); return () => {}; },
     });
+    const claims = {
+      onSnapshot(f) {
+        if (local) { setTimeout(() => f(querySnap(Object.entries(ls.get("kakada_claimsdb") || {}).map(([k, v]) => snapOf(k, v)))), 0); return () => {}; }
+        firebase().then(({ D, db }) => D.onValue(D.ref(db, "claims"), (s) => { const v = s.val() || {}; f(querySnap(Object.entries(v).map(([k, m]) => snapOf(k, m)))); }, () => f(querySnap([]))))
+          .catch(() => f(querySnap([])));
+        return () => {};
+      },
+    };
+    const claimDoc = (path) => {
+      const id = path.split("/")[1];
+      return {
+        get() { if (local) return Promise.resolve(snapOf(id, (ls.get("kakada_claimsdb") || {})[id])); return firebase().then(({ D, db }) => D.get(D.ref(db, path)).then((s) => snapOf(id, s.val()))); },
+        set(v) { if (local) { const all = ls.get("kakada_claimsdb") || {}; all[id] = v; ls.set("kakada_claimsdb", all); return Promise.resolve(); } return firebase().then(({ D, db }) => D.set(D.ref(db, path), v)); },
+        delete() { if (local) { const all = ls.get("kakada_claimsdb") || {}; delete all[id]; ls.set("kakada_claimsdb", all); return Promise.resolve(); } return firebase().then(({ D, db }) => D.remove(D.ref(db, path))); },
+      };
+    };
     return {
-      collection(name) { return name === "chat" ? chat : empty; },
-      doc(path) { return path.startsWith("inv/") ? doc(path) : { get: () => Promise.resolve(snapOf(path, null)), set: () => Promise.resolve(), delete: () => Promise.resolve() }; },
+      collection(name) { return name === "chat" ? chat : name === "claims" ? claims : empty; },
+      doc(path) { return path.startsWith("inv/") ? doc(path) : path.startsWith("claims/") ? claimDoc(path) : { get: () => Promise.resolve(snapOf(path, null)), set: () => Promise.resolve(), delete: () => Promise.resolve() }; },
     };
   }
 
