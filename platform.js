@@ -178,6 +178,35 @@ if (!ON_CLAUDE) {
     };
   }
 
-  const caps = { room: makeRoom(), db: makeDb(), user, dictation: makeDictation() };
+  // ───────── voice: real walkie-talkie clips, one latest clip per crab ─────────
+  // (stored under inv/_voice/<crab>, which the existing database rules already allow)
+  function makeVoice() {
+    if (!FIREBASE_CONFIG) {
+      const bc = new BroadcastChannel("kakada-voice"), hs = [];
+      bc.onmessage = (e) => hs.forEach((h) => h(e.data));
+      return { send(clip) { bc.postMessage(clip); return Promise.resolve(); }, on(h) { hs.push(h); return () => {}; } };
+    }
+    const hs = []; let started = false;
+    const listen = () => {
+      if (started) return; started = true;
+      firebase().then(({ D, db }) => {
+        const seen = new Set(); let first = true;
+        D.onValue(D.ref(db, "inv/_voice"), (s) => {
+          const v = s.val() || {};
+          for (const k in v) {
+            const c = v[k]; if (!c || !c.id || seen.has(c.id)) continue;
+            seen.add(c.id); if (!first) hs.forEach((h) => h(c));   // skip clips that were already there when we joined
+          }
+          first = false;
+        });
+      }).catch(() => {});
+    };
+    return {
+      send(clip) { return firebase().then(({ D, db }) => D.set(D.ref(db, "inv/_voice/" + clip.c), { ...clip, t: D.serverTimestamp() })); },
+      on(h) { hs.push(h); listen(); return () => {}; },
+    };
+  }
+
+  const caps = { room: makeRoom(), db: makeDb(), user, dictation: makeDictation(), voice: makeVoice() };
   window.claude = { use: (name) => Promise.resolve(caps[name] ?? null) };
 }

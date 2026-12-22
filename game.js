@@ -273,6 +273,7 @@ async function connect() {
   const C = window.claude; if (!C?.use) return;
   C.use("user").then(async (u) => { if (!u) return; net.user = u; net.uid = await u.id().catch(() => null); net.owner = (await u.isOwner().catch(() => false)) || false; net.userReady = true; if (net.owner) $("reset").classList.remove("hide"); renderClaims(); tryAuto(); }).catch(() => {});
   C.use("dictation").then((d) => { if (d) { net.dict = d; wireDictation(d); } }).catch(() => {});
+  C.use("voice").then((v) => { if (v && micOK()) { net.voice = v; v.on(gotClip); setupTalkButton(); } }).catch(() => {});
   C.use("db").then((db) => {
     if (!db) return; net.db = db;
     db.collection("claims").onSnapshot((s) => { net.claims = {}; s.docs.forEach((d) => (net.claims[d.id] = d.data())); if (!s.metadata?.fromCache) net.claimsReady = true; renderClaims(); tryAuto(); }, () => { net.claimsReady = true; tryAuto(); });
@@ -490,6 +491,7 @@ function diveDown() {
 const keys = new Set();
 const typing = () => document.activeElement === $("chatIn");
 let swimHold = false;
+addEventListener("keyup", (e) => { if (e.code === "KeyT" && net.voice) recStop(); });
 addEventListener("keydown", (e) => {
   if (!me) return;
   if (typing()) { if (e.key === "Enter") sendChat(); if (e.key === "Escape") closeChat(); return; }
@@ -500,7 +502,7 @@ addEventListener("keydown", (e) => {
   if (e.code === "KeyG") act("wave");
   if (e.code === "KeyR") act("spin");
   if (e.code === "KeyE") ctxFn && !$("ctx").classList.contains("hide") && ctxFn();
-  if (e.code === "KeyT") talk();
+  if (e.code === "KeyT" && !e.repeat) { if (net.voice) recStart(); else talk(); }
   if (e.code === "KeyM") $("mapBox").click();
 });
 addEventListener("keyup", (e) => keys.delete(e.code));
@@ -547,7 +549,7 @@ btn("ctx", () => ctxFn && ctxFn());
   const off = () => { swimHold = false; b.classList.remove("held"); };
   b.addEventListener("pointerdown", on); b.addEventListener("pointerup", off); b.addEventListener("pointercancel", off); b.addEventListener("pointerleave", off); }
 btn("bChat", () => ($("chatBar").classList.contains("hide") ? openChat(false) : closeChat()));
-btn("bTalk", () => talk());
+btn("bTalk", () => { if (!net.voice) talk(); });
 btn("bLog", () => $("log").classList.toggle("hide"));
 btn("bFull", () => (document.fullscreenElement ? document.exitFullscreen().catch(() => {}) : goFull()));
 btn("bExit", exitToLanding);
@@ -592,6 +594,100 @@ function talk() {
     d.start().catch((e) => { talking = false; $("bTalk").classList.remove("on"); $("bTalk").textContent = "Talk"; $("talkPrev").classList.add("hide"); if (e?.code !== "stopped") { net.dictFail = e?.code === "not_granted" || e?.code === "unavailable"; openChat(true); } });
   } else {
     d.stop().catch(() => {}).finally(() => { talking = false; $("talkPrev").classList.add("hide"); const t = talkText.trim().slice(0, 140); talkText = ""; if (t) say(t, true); });
+  }
+}
+
+
+// ───────── real voice walkie-talkie (GitHub version): hold Talk, let go, everyone hears you ─────────
+const micOK = () => !!(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
+const VOICE_RATE = { krithya: 1.2, mahek: 1.28, ritika: 1.15 };   // pitch-up = crab voice
+function audioSession(type) { try { if (navigator.audioSession) navigator.audioSession.type = type; } catch {} }
+addEventListener("pointerdown", () => { if (!recStream && !recWanted) audioSession("playback"); const a = audio(); if (a && a.resume) a.resume().then(playQueued).catch(() => {}); });
+let rec = null, recChunks = [], recStream = null, recT0 = 0, recTimer = 0, recWanted = false, recHeldAt = 0, recToggle = false;
+function pickMime() {
+  for (const m of ["audio/mp4;codecs=mp4a.40.2", "audio/mp4", "audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus"]) { try { if (MediaRecorder.isTypeSupported(m)) return m; } catch {} }
+  return "";
+}
+function setupTalkButton() {
+  const b = $("bTalk"); b.textContent = "🎙 Talk";
+  b.addEventListener("pointerdown", (e) => {
+    e.preventDefault(); e.stopPropagation(); try { b.setPointerCapture(e.pointerId); } catch {}
+    if (rec || recWanted) { recStop(); return; }        // second tap while recording = send
+    recHeldAt = performance.now(); recToggle = false; recStart();
+  });
+  const up = () => { if (!recWanted && !rec) return; if (performance.now() - recHeldAt < 350) { recToggle = true; return; } if (!recToggle) recStop(); };
+  b.addEventListener("pointerup", up); b.addEventListener("pointercancel", up);
+}
+async function recStart() {
+  if (!me || rec || recWanted) return;
+  recWanted = true; audio();
+  const b = $("bTalk"); b.classList.add("on"); b.textContent = "🔴 Send";
+  $("talkPrev").textContent = "🎙 Talking… let go (or tap again) to send"; $("talkPrev").classList.remove("hide");
+  try {
+    audioSession("play-and-record");
+    recStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    if (!recWanted) { endStream(); resetTalkBtn(); toast("Mic is ready 🎙<small>Hold Talk while you speak</small>", 2500); return; }
+    const mime = pickMime();
+    rec = new MediaRecorder(recStream, { ...(mime ? { mimeType: mime } : {}), audioBitsPerSecond: 32000 });
+    recChunks = []; rec.ondataavailable = (e) => e.data && e.data.size && recChunks.push(e.data);
+    rec.onstop = () => finishClip(rec.mimeType || mime);
+    rec.start(); recT0 = performance.now(); squelch();
+    recTimer = setTimeout(recStop, 15000);              // 15 s max per message
+  } catch (e) {
+    recWanted = false; endStream(); resetTalkBtn();
+    toast(e?.name === "NotAllowedError" ? "Allow the microphone to talk 🎙<small>Check your browser's site settings</small>" : "Microphone not available 🎙", 3500);
+  }
+}
+function recStop() {
+  recWanted = false; clearTimeout(recTimer);
+  if (rec && rec.state === "recording") { try { rec.stop(); } catch { endStream(); resetTalkBtn(); } }
+  else { endStream(); resetTalkBtn(); }
+}
+function endStream() { try { recStream?.getTracks().forEach((t) => t.stop()); } catch {} recStream = null; audioSession("playback"); }
+function resetTalkBtn() { const b = $("bTalk"); b.classList.remove("on"); b.textContent = "🎙 Talk"; $("talkPrev").classList.add("hide"); }
+async function finishClip(mime) {
+  const dur = (performance.now() - recT0) / 1000; rec = null; endStream(); resetTalkBtn();
+  if (dur < 0.5 || !recChunks.length || !me) { if (dur < 0.5) toast("Hold Talk while you speak 🎙"); return; }
+  const blob = new Blob(recChunks, { type: mime || "audio/mp4" }); recChunks = [];
+  if (blob.size > 500000) { toast("That message was too long"); return; }
+  const d = await new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(String(fr.result).split(",")[1] || ""); fr.readAsDataURL(blob); });
+  const clip = { id: Math.random().toString(36).slice(2, 10), c: me.id, w: P.zone, mime: blob.type, dur: +dur.toFixed(1), d };
+  net.voice.send(clip).then(() => { squelch(); bubble("me", "📻 sent to everyone", true); me.crab.play("snap"); }).catch(() => toast("Couldn't send — check your internet"));
+}
+const voiceQueue = []; let voiceBusy = false;
+function gotClip(c) {
+  if (!c || !byId(c.c) || (me && c.c === me.id) || typeof c.d !== "string") return;
+  voiceQueue.push(c); if (voiceQueue.length > 4) voiceQueue.shift();
+  const a = audio();
+  if (!a || a.state !== "running") { toast(`📻 ${esc(byId(c.c).name)} is talking<small>Tap the screen to hear</small>`, 5000); return; }
+  playQueued();
+}
+async function playQueued() {
+  if (voiceBusy || !voiceQueue.length) return;
+  const a = audio(); if (!a || a.state !== "running") return;
+  voiceBusy = true;
+  const c = voiceQueue.shift(), who = byId(c.c), rate = VOICE_RATE[c.c] || 1.2;
+  toast(`📻 ${esc(who.name)}`, Math.max(2500, (c.dur / rate) * 1000 + 800));
+  const R = [...remotes.entries()].find(([, r]) => r.cid === c.c);
+  if (R) { bubble("r:" + R[0], "📻 …", true); if (R[1].w === P.zone) R[1].crab.play("snap"); }
+  const done = () => { tone(1450, 0.07, "square", 0.05); voiceBusy = false; setTimeout(playQueued, 250); };
+  try {
+    const bin = Uint8Array.from(atob(c.d), (ch) => ch.charCodeAt(0));
+    const buf = await a.decodeAudioData(bin.buffer.slice(0));
+    squelch();
+    const src = a.createBufferSource(); src.buffer = buf; src.playbackRate.value = rate;
+    const hp = a.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 260;
+    const pk = a.createBiquadFilter(); pk.type = "peaking"; pk.frequency.value = 2600; pk.Q.value = 0.9; pk.gain.value = 6;
+    const g = a.createGain(); g.gain.value = 1.8;
+    const comp = a.createDynamicsCompressor();
+    src.connect(hp).connect(pk).connect(g).connect(comp).connect(a.destination);
+    src.onended = done; setTimeout(() => src.start(), 200);
+  } catch {
+    try {   // codec this browser can't decode in Web Audio → plain audio element
+      const el = new Audio(`data:${c.mime || "audio/mp4"};base64,${c.d}`);
+      el.preservesPitch = false; el.mozPreservesPitch = false; el.webkitPreservesPitch = false; el.playbackRate = rate; el.volume = 1;
+      el.onended = done; el.onerror = done; squelch(); await el.play();
+    } catch { done(); }
   }
 }
 
