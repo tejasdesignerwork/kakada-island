@@ -604,7 +604,7 @@ function talk() {
 const micOK = () => !!(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
 const VOICE_RATE = { krithya: 1.2, mahek: 1.28, ritika: 1.15 };   // pitch-up = crab voice
 function audioSession(type) { try { if (navigator.audioSession) navigator.audioSession.type = type; } catch {} }
-addEventListener("pointerdown", () => { if (!recStream && !recWanted) audioSession("playback"); const a = audio(); if (a && a.resume) a.resume().then(playQueued).catch(() => {}); });
+addEventListener("pointerdown", () => { if (!recStream && !recWanted) audioSession("playback"); audio(); });
 let rec = null, recChunks = [], recStream = null, recT0 = 0, recTimer = 0, recWanted = false, recHeldAt = 0, recToggle = false;
 function pickMime() {
   for (const m of ["audio/mp4;codecs=mp4a.40.2", "audio/mp4", "audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus"]) { try { if (MediaRecorder.isTypeSupported(m)) return m; } catch {} }
@@ -657,39 +657,50 @@ async function finishClip(mime) {
   net.voice.send(clip).then(() => { squelch(); bubble("me", "📻 sent to everyone", true); me.crab.play("snap"); }).catch(() => toast("Couldn't send — check your internet"));
 }
 const voiceQueue = []; let voiceBusy = false;
+const vlog = (m) => { (window.__kv = window.__kv || []).push(`${new Date().toLocaleTimeString()} ${m}`); if (window.__kv.length > 40) window.__kv.shift(); };
+// One <audio> element, unlocked by the first tap: plays through the loudspeaker, even with the iPhone's silent switch on.
+const voiceEl = new Audio(); voiceEl.playsInline = true; voiceEl.setAttribute("playsinline", ""); voiceEl.preload = "auto";
+let voiceUnlocked = false;
+const SILENT = (() => { const n = 800, b = new ArrayBuffer(44 + n * 2), v = new DataView(b), w = (o, str) => [...str].forEach((ch, i) => v.setUint8(o + i, ch.charCodeAt(0)));
+  w(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); w(8, "WAVE"); w(12, "fmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 8000, true); v.setUint32(28, 16000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, "data"); v.setUint32(40, n * 2, true);
+  return URL.createObjectURL(new Blob([b], { type: "audio/wav" })); })();
+function unlockVoice() {
+  if (voiceUnlocked || voiceBusy) return;
+  voiceEl.src = SILENT; voiceEl.volume = 0.01;
+  voiceEl.play().then(() => { voiceUnlocked = true; vlog("unlocked"); setTimeout(playQueued, 50); }).catch((e) => vlog("unlock failed " + e.name));
+}
+["pointerdown", "touchend", "keydown"].forEach((ev) => addEventListener(ev, unlockVoice, { capture: true, passive: true }));
 function gotClip(c) {
   if (!c || !byId(c.c) || (me && c.c === me.id) || typeof c.d !== "string") return;
+  vlog(`got ${c.c} ${c.mime} ${c.d.length}b`);
   voiceQueue.push(c); if (voiceQueue.length > 4) voiceQueue.shift();
-  const a = audio();
-  if (!a || a.state !== "running") { toast(`📻 ${esc(byId(c.c).name)} is talking<small>Tap the screen to hear</small>`, 5000); return; }
   playQueued();
 }
 async function playQueued() {
   if (voiceBusy || !voiceQueue.length) return;
-  const a = audio(); if (!a || a.state !== "running") return;
   voiceBusy = true;
-  const c = voiceQueue.shift(), who = byId(c.c), rate = VOICE_RATE[c.c] || 1.2;
-  toast(`📻 ${esc(who.name)}`, Math.max(2500, (c.dur / rate) * 1000 + 800));
-  const R = [...remotes.entries()].find(([, r]) => r.cid === c.c);
-  if (R) { bubble("r:" + R[0], "📻 …", true); if (R[1].w === P.zone) R[1].crab.play("snap"); }
-  const done = () => { tone(1450, 0.07, "square", 0.05); voiceBusy = false; setTimeout(playQueued, 250); };
+  const c = voiceQueue[0], who = byId(c.c), rate = VOICE_RATE[c.c] || 1.2;
+  let url = "";
+  const done = (ok) => { if (url) URL.revokeObjectURL(url); if (ok) { voiceQueue.shift(); tone(1450, 0.07, "square", 0.05); } voiceBusy = false; if (ok) setTimeout(playQueued, 250); };
   try {
     const bin = Uint8Array.from(atob(c.d), (ch) => ch.charCodeAt(0));
-    const buf = await a.decodeAudioData(bin.buffer.slice(0));
+    url = URL.createObjectURL(new Blob([bin], { type: (c.mime || "audio/mp4").split(";")[0] }));
+    voiceEl.pause(); voiceEl.src = url; voiceEl.volume = 1;
+    voiceEl.preservesPitch = false; voiceEl.mozPreservesPitch = false; voiceEl.webkitPreservesPitch = false;
+    voiceEl.defaultPlaybackRate = rate; voiceEl.playbackRate = rate;
+    voiceEl.onended = () => { vlog("ended"); done(true); };
+    voiceEl.onerror = () => { vlog("media error " + (voiceEl.error && voiceEl.error.code)); done(true); };
     squelch();
-    const src = a.createBufferSource(); src.buffer = buf; src.playbackRate.value = rate;
-    const hp = a.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 260;
-    const pk = a.createBiquadFilter(); pk.type = "peaking"; pk.frequency.value = 2600; pk.Q.value = 0.9; pk.gain.value = 6;
-    const g = a.createGain(); g.gain.value = 1.8;
-    const comp = a.createDynamicsCompressor();
-    src.connect(hp).connect(pk).connect(g).connect(comp).connect(a.destination);
-    src.onended = done; setTimeout(() => src.start(), 200);
-  } catch {
-    try {   // codec this browser can't decode in Web Audio → plain audio element
-      const el = new Audio(`data:${c.mime || "audio/mp4"};base64,${c.d}`);
-      el.preservesPitch = false; el.mozPreservesPitch = false; el.webkitPreservesPitch = false; el.playbackRate = rate; el.volume = 1;
-      el.onended = done; el.onerror = done; squelch(); await el.play();
-    } catch { done(); }
+    await voiceEl.play();
+    vlog(`playing ${who.name}`);
+    toast(`📻 ${esc(who.name)}`, Math.max(2500, (c.dur / rate) * 1000 + 800));
+    const R = [...remotes.entries()].find(([, r]) => r.cid === c.c);
+    if (R) { bubble("r:" + R[0], "📻 …", true); if (R[1].w === P.zone) R[1].crab.play("snap"); }
+  } catch (e) {
+    vlog("play blocked " + (e && e.name));
+    voiceBusy = false; if (url) URL.revokeObjectURL(url);
+    if (e && e.name === "NotAllowedError") { voiceUnlocked = false; toast(`📻 ${esc(who.name)} is talking<small>Tap the screen to hear</small>`, 6000); }
+    else { voiceQueue.shift(); toast(`📻 ${esc(who.name)} sent a voice message<small>but this phone couldn't play it</small>`, 4000); }
   }
 }
 
