@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 import { buildSea, SURFACE, CAUSTIC_FN, U as SEA_U } from "./sea.js";
 
 {
@@ -87,11 +88,12 @@ const seaMat = new THREE.ShaderMaterial({
 { const m = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000).rotateX(-Math.PI / 2), seaMat); m.position.y = SEA_LVL; island.add(m); }
 
 // ───────── loading ─────────
-const SIZES = { island: 6762344, base: 2233928, normal: 288000, ground: 213794, hground: 41537, land: 21617, krithya: 1629332, mahek: 1387624, ritika: 1585600, house_1: 2422004, house_2: 2789836, house_3: 2489560 };
+const SIZES = { island: 734492, base: 773871, normal: 288000, ground: 213794, hground: 41537, land: 21617, krithya: 391388, mahek: 299136, ritika: 359320, house_1: 504580, house_2: 568112, house_3: 515496 };
 const TOTAL = Object.values(SIZES).reduce((a, b) => a + b, 0);
 const got = {};
-const progress = (k, n) => { got[k] = n; const s = Object.values(got).reduce((a, b) => a + b, 0); $("bar").firstElementChild.style.width = Math.min(100, (s / TOTAL) * 100) + "%"; };
+const progress = (k, n) => { got[k] = n; const s = Object.values(got).reduce((a, b) => a + b, 0); const pc = Math.min(100, (s / TOTAL) * 100); $("bar").firstElementChild.style.width = pc + "%"; $("loadTxt").textContent = `Washing up on the island… ${Math.round(pc)}%`; };
 const gl = new GLTFLoader();
+{ const dl = new DRACOLoader(); dl.setDecoderPath("https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/draco/gltf/"); gl.setDRACOLoader(dl); }
 const loadGLB = (k) => new Promise((res, rej) => gl.load(FILES[k], res, (e) => progress(k, e.loaded), rej));
 const loadTex = (url, k) => new Promise((res, rej) => new THREE.TextureLoader().load(url, (t) => { progress(k, SIZES[k]); res(t); }, undefined, rej));
 const loadJSON = (url, k) => fetch(url).then((r) => { progress(k, SIZES[k]); return r.json(); });
